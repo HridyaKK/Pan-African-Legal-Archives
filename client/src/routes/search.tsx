@@ -1,12 +1,38 @@
-import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
+import { createFileRoute, Link, useSearch, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { PageShell } from "@/components/site/PageShell";
 import { SearchCase, SearchFilters, searchCases } from "@/lib/home.functions";
 
 export const Route = createFileRoute("/search")({
-  validateSearch: (search) => ({
-    q: typeof search.q === "string" ? search.q : "",
-  }),
+  validateSearch: (
+    search,
+  ): {
+    q?: string;
+    year?: string;
+    judge?: string;
+    case_type?: string;
+    court_level?: "" | "supreme" | "high";
+    page?: number;
+  } => {
+    const page = Number(search["page"]);
+    const rawCourtLevel = search["court_level"];
+    const courtLevel: "" | "supreme" | "high" =
+      rawCourtLevel === "supreme" || rawCourtLevel === "high"
+        ? rawCourtLevel
+        : "";
+
+    return {
+      q: typeof search["q"] === "string" ? search["q"] : "",
+      year:
+        typeof search["year"] === "string" && /^\d{4}$/.test(search["year"])
+          ? search["year"]
+          : "",
+      judge: typeof search["judge"] === "string" ? search["judge"] : "",
+      case_type: typeof search["case_type"] === "string" ? search["case_type"] : "",
+      court_level: courtLevel,
+      page: Number.isInteger(page) && page > 0 ? page : 1,
+    };
+  },
   component: SearchPage,
   head: () => ({
     meta: [
@@ -20,31 +46,52 @@ export const Route = createFileRoute("/search")({
 });
 
 function SearchPage() {
-  const { q: initialQuery } = useSearch({ from: "/search" });
+  const {
+    q: initialQuery = "",
+    year: initialYear = "",
+    judge: initialJudge = "",
+    case_type: initialCaseType = "",
+    court_level: initialCourtLevel = "",
+    page: initialPage = 1,
+  } = useSearch({ from: "/search" });
+  const navigate = useNavigate({ from: "/search" });
   const [query, setQuery] = useState(initialQuery);
-  const [year, setYear] = useState("");
-  const [judge, setJudge] = useState("");
-  const [caseType, setCaseType] = useState("");
-  const [courtLevel, setCourtLevel] = useState<"" | "supreme" | "high">("");
+  const [year, setYear] = useState(initialYear);
+  const [judge, setJudge] = useState(initialJudge);
+  const [caseType, setCaseType] = useState(initialCaseType);
+  const [courtLevel, setCourtLevel] = useState(initialCourtLevel);
   const [results, setResults] = useState<SearchCase[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(Boolean(initialQuery));
   const [error, setError] = useState(false);
 
-  async function loadResults(nextPage = 1) {
+  async function loadResults(
+    nextPage = 1,
+    values = { query, year, judge, caseType, courtLevel },
+  ) {
     setLoading(true);
     setError(false);
+
+    const trimmedJudge = values.judge.trim();
+    const trimmedCaseType = values.caseType.trim();
+    const yearValue = Number(values.year.trim());
+
     const filters: SearchFilters = {
-      q: query.trim(),
+      q: values.query.trim(),
       page: nextPage,
       page_size: 20,
-      judge: judge.trim() || undefined,
-      case_type: caseType.trim() || undefined,
-      court_level: courtLevel || undefined,
-      year: year ? Number(year) : undefined,
+      ...(trimmedJudge ? { judge: trimmedJudge } : {}),
+      ...(trimmedCaseType ? { case_type: trimmedCaseType } : {}),
+      ...(values.courtLevel === "supreme" || values.courtLevel === "high"
+        ? { court_level: values.courtLevel }
+        : {}),
+      ...(Number.isInteger(yearValue) && yearValue >= 1000 && yearValue <= 2100
+        ? { year: yearValue }
+        : {}),
     };
+
     try {
       const response = await searchCases({ data: filters });
       setResults(response.results);
@@ -61,13 +108,28 @@ function SearchPage() {
   }
 
   useEffect(() => {
-    if (initialQuery.trim()) void loadResults();
-  }, []);
+    setQuery(initialQuery);
+    setYear(initialYear);
+    setJudge(initialJudge);
+    setCaseType(initialCaseType);
+    setCourtLevel(initialCourtLevel);
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (query.trim() || year || judge.trim() || caseType.trim() || courtLevel) {
-      void loadResults(1);
+    const hasFilters = Boolean(
+      initialQuery.trim() ||
+      initialYear ||
+      initialJudge.trim() ||
+      initialCaseType.trim() ||
+      initialCourtLevel,
+    );
+
+    if (hasFilters) {
+      void loadResults(initialPage, {
+        query: initialQuery,
+        year: initialYear,
+        judge: initialJudge,
+        caseType: initialCaseType,
+        courtLevel: initialCourtLevel,
+      });
     } else {
       setResults([]);
       setTotal(0);
@@ -76,6 +138,39 @@ function SearchPage() {
       setError(false);
       setLoading(false);
     }
+  }, [
+    initialQuery,
+    initialYear,
+    initialJudge,
+    initialCaseType,
+    initialCourtLevel,
+    initialPage,
+  ]);
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const cleanQuery = query.trim();
+    const cleanYear = year.trim();
+    const cleanJudge = judge.trim();
+    const cleanCaseType = caseType.trim();
+    const yearNumber = Number(cleanYear);
+    const validYear =
+      /^\d{4}$/.test(cleanYear) && yearNumber >= 1000 && yearNumber <= 2100;
+
+    const nextSearch = {
+      ...(cleanQuery ? { q: cleanQuery } : {}),
+      ...(validYear ? { year: cleanYear } : {}),
+      ...(cleanJudge ? { judge: cleanJudge } : {}),
+      ...(cleanCaseType ? { case_type: cleanCaseType } : {}),
+      ...(courtLevel === "supreme" || courtLevel === "high"
+        ? { court_level: courtLevel }
+        : {}),
+      page: 1,
+    };
+
+    void navigate({ search: () => nextSearch });
+
   }
 
   return (
@@ -202,7 +297,13 @@ function SearchPage() {
               <button
                 type="button"
                 disabled={page === 1}
-                onClick={() => void loadResults(page - 1)}
+                onClick={() => {
+                  const nextPage = page - 1;
+                  void navigate({
+                    search: (previous) => ({ ...previous, page: nextPage }),
+                  });
+
+                }}
                 className="rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground disabled:opacity-40"
               >
                 Previous
@@ -210,7 +311,13 @@ function SearchPage() {
               <button
                 type="button"
                 disabled={page === totalPages}
-                onClick={() => void loadResults(page + 1)}
+                onClick={() => {
+                  const nextPage = page + 1;
+                  void navigate({
+                    search: (previous) => ({ ...previous, page: nextPage }),
+                  });
+
+                }}
                 className="rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground disabled:opacity-40"
               >
                 Next
